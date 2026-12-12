@@ -1,0 +1,13 @@
+{
+ "appId": "com.mcwilliamsgames.couldibenext",
+ "appName": "Could I Be Next?",
+ "backgroundColor": "#0D0F16",
+ "ios": {
+  "contentInset": "never",
+  "preferredContentMode": "mobile"
+ },
+ "server": {
+  "androidScheme": "https"
+ },
+ "webDir": "www"
+}

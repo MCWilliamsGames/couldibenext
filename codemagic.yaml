@@ -1,0 +1,167 @@
+# codemagic.yaml — Could I Be Next? (iOS, Capacitor)
+#
+# Location in the project repo: REPO ROOT (Codemagic requires it there).
+# Repo layout this file assumes (project at repo root):
+#   codemagic.yaml          <- this file
+#   package.json            <- Capacitor 7.6.11 family + cordova-plugin-
+#                              purchase 13.20.0 (real StoreKit one-time
+#                              purchase)
+#   capacitor.config.json   <- appId com.mcwilliamsgames.couldibenext,
+#                              appName "Could I Be Next?", webDir www
+#   www/                    <- the complete game with the App Store
+#                              patch applied by patch_store.py (the
+#                              $5.99 Full Game Unlock gate on the
+#                              Chapter 1 -> 2 boundary + the CdvPurchase
+#                              bridge). The web master is never edited
+#                              by this project. NOTE: this game has NO
+#                              image pickers (verified: no <input
+#                              type=file> in the master), so there are
+#                              deliberately NO camera/photo PlistBuddy
+#                              lines below.
+#   assets/icon.png         <- 1024x1024, the approved app icon
+#                              (owner-approved cover-style art,
+#                              2026-12-12)
+#   ios/                    <- scaffolded FRESH + synced locally
+#                              2026-12-12 with the purchase plugin
+#                              integrated; committed.
+#
+# Mirrors jesusfirst-build/codemagic.yaml (the proven fleet workflow)
+# step for step, with this app's bundle ID / name substituted.
+#
+# Values that must exist in the Codemagic ACCOUNT before the first build
+# (account setup, one time — see the submission ledger):
+#   [ACCOUNT] App Store Connect API integration named exactly "Codemagic"
+#             (Issuer e9307d09-43d5-4f00-9bbe-560683eb5a22, Key ID
+#             838T8XDRNB "Codemagic 2"). ALREADY IN PLACE and green
+#             from the fleet pipeline.
+#   [ACCOUNT] Signing uses the ephemeral-key bootstrap below (same as
+#             the whole fleet): each build mints a fresh Distribution
+#             certificate with a machine-local key; the account cap is
+#             2 certs, so dead certs are revoked via the ASC API between
+#             build waves (house cert discipline). Revoke the OLDEST
+#             cert immediately before this app's build 1 — re-list at
+#             build time and revoke by the then-current list, not by
+#             assumption.
+#   [ACCOUNT] This repository added as a Codemagic application.
+#             NOT YET — GitHub repo + Codemagic app registration are
+#             browser steps (fleet pattern), still owed.
+#   [APPLE]   Bundle ID com.mcwilliamsgames.couldibenext IS REGISTERED
+#             (bundleIds id YZ9PBSFHB4, IN_APP_PURCHASE capability on).
+#   [APPLE]   The ASC app record does NOT exist yet — app records can
+#             only be created in the App Store Connect web UI (the API
+#             answers CREATE with 403, fleet-verified). Record: name
+#             "Could I Be Next?", bundle
+#             com.mcwilliamsgames.couldibenext, SKU couldibenext,
+#             Full Access. THE RECORD-CREATION ATTEMPT IS THE NAME
+#             CHECK: if Apple refuses the exact name as taken, STOP
+#             and report — do not invent an alternate name.
+#   [APPLE]   Paid Apps Agreement ACTIVE (account-wide, since
+#             2026-11-25), so the $5.99 non-consumable IAP can be
+#             created as soon as the record exists (tools/couldibenext/
+#             iap.py, run from the main session after record creation).
+#
+# Cost guardrail: instance mac_mini_m2 is the free-tier machine
+# (500 macOS minutes/month on the individual plan). Do NOT switch to
+# mac_mini_m4 — M4 requires billing enabled.
+
+workflows:
+  couldibenext-ios:
+    name: Could I Be Next? — iOS (TestFlight)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      xcode: 26.6        # Xcode 26 / iOS 26 SDK — Apple's upload gate.
+      node: 20           # Capacitor 7 toolchain (Node 20+)
+      cocoapods: default
+      vars:
+        BUNDLE_ID: "com.mcwilliamsgames.couldibenext"
+        XCODE_WORKSPACE: "ios/App/App.xcworkspace"
+        XCODE_SCHEME: "App"
+    scripts:
+      - name: Install npm dependencies
+        script: |
+          npm install
+      - name: Scaffold the iOS project (first build only)
+        script: |
+          # ios/ is committed with the purchase plugin already synced;
+          # this step only fires if the scaffold is ever removed.
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+      - name: Generate the app icon set
+        script: |
+          # assets/icon.png = 1024x1024 approved store icon
+          npm install -D @capacitor/assets
+          npx capacitor-assets generate --ios
+      - name: Sync the app into the native project
+        script: |
+          npx cap sync ios
+      - name: Apply iOS settings (full-screen, encryption answer)
+        script: |
+          PLIST="ios/App/App/Info.plist"
+          # No non-exempt encryption (matches the app's privacy answers)
+          /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST" 2>/dev/null || \
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST"
+          # Full-screen, no status bar
+          /usr/libexec/PlistBuddy -c "Add :UIStatusBarHidden bool true" "$PLIST" 2>/dev/null || \
+          /usr/libexec/PlistBuddy -c "Set :UIStatusBarHidden true" "$PLIST"
+          # Orientation: LEFT AT THE iOS DEFAULT — the app is
+          # portrait-first; no landscape-only restriction (same
+          # deliberate choice as the other room apps).
+          # Fresh build number for every upload (ASC rejects reuse)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"
+      - name: Initialize keychain
+        script: |
+          # Must come BEFORE fetch-signing-files --create (Canaan Run
+          # build #1 lesson, 2026-11-25).
+          keychain initialize
+      - name: Generate ephemeral certificate key (bootstrap, build machine only)
+        script: |
+          # Fleet bootstrap: a FRESH RSA key per build, living and dying
+          # with the build machine. Consequence: one new Distribution
+          # certificate per build; dead certs are revoked via the ASC
+          # API between waves (account cap = 2).
+          openssl genrsa -out "$HOME/cm-cert-private-key.pem" 2048
+          chmod 600 "$HOME/cm-cert-private-key.pem"
+      - name: Fetch or create signing files (automatic signing via the API key)
+        script: |
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE --create \
+            --certificate-key "@file:$HOME/cm-cert-private-key.pem"
+      - name: Add certificates to keychain
+        script: |
+          keychain add-certificates
+      - name: Apply provisioning profiles to the Xcode project
+        script: |
+          xcode-project use-profiles
+      - name: Build the .ipa
+        script: |
+          xcode-project build-ipa \
+            --workspace "$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration        # the "Codemagic" API key integration
+        submit_to_testflight: true
+        submit_to_app_store: false   # TestFlight first — house rule.
+
+# ---------------------------------------------------------------------------
+# NOTES for this app specifically:
+#   - This app carries ONE one-time purchase: "Full Game Unlock"
+#     (com.mcwilliamsgames.couldibenext.unlock, NON_CONSUMABLE, $5.99).
+#     Chapter 1 is fully free; patch_store.py gates every door into
+#     Chapters 2-6 (the Ch1 end-card Continue, later-chapter replay,
+#     Continue-restore into Ch2+, and goChapter itself) behind the
+#     purchase, with Restore Purchases on the unlock screen.
+#     Entitlement = localStorage cibn_unlocked, set by the bridge when
+#     StoreKit reports the product owned.
+#   - www/ is a patched COPY. Refreshing the app = re-run
+#     patch_store.py against the then-current master (it is
+#     sha256-guarded and refuses a drifted master) and re-run
+#     verify_gate.js (17 checks) before any upload.
+# ---------------------------------------------------------------------------

@@ -1,0 +1,18 @@
+{
+ "name": "couldibenext",
+ "version": "1.0.0",
+ "private": true,
+ "description": "Could I Be Next? \u2014 a six-chapter manor murder mystery by MC Williams Games, free Chapter 1 + one-time Full Game Unlock (StoreKit via cordova-plugin-purchase)",
+ "scripts": {
+  "open": "cap open ios",
+  "sync": "cap sync ios"
+ },
+ "dependencies": {
+  "@capacitor/core": "^7.6.11",
+  "@capacitor/ios": "^7.6.11",
+  "cordova-plugin-purchase": "^13.20.0"
+ },
+ "devDependencies": {
+  "@capacitor/cli": "^7.6.11"
+ }
+}
